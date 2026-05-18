@@ -25,7 +25,7 @@ class Config:
 
     # Trading Configuration
     SYMBOL = "BTC/USDT"
-    TIMEFRAME = "15m"
+    TIMEFRAME = "10m"
     TRADE_ALLOCATION_PCT = 0.99  # Invest 99% of available balance per trade (1% buffer for fees)
     MAX_DAILY_DRAWDOWN_PCT = 0.20  # 20% max daily drawdown (widened for small accounts)
 
@@ -35,4 +35,4 @@ class Config:
     TAKE_PROFIT_ATR_MULTIPLIER = 3.0
 
     # Sleep time in seconds for the main loop
-    LOOP_INTERVAL_SEC = 60 * 15 # 15 minutes
+    LOOP_INTERVAL_SEC = 60 * 10 # 10 minutes

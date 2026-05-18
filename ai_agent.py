@@ -29,7 +29,9 @@ class TechnicalAnalystAgent(BaseAgent):
         if not self.api_key or quant_signal == 'HOLD':
             return {"confidence_score": 100 if quant_signal != 'HOLD' else 0, "confirm": True if quant_signal != 'HOLD' else False}
 
-        recent_data = df.tail(5)[['close', 'volume', 'RSI_14', 'MACD_12_26_9', 'EMA_50', 'EMA_200', 'ADX_14', 'VWAP_D', 'CMF_20']].to_dict('records')
+        target_columns = ['close', 'volume', 'RSI_14', 'MACD_12_26_9', 'EMA_50', 'EMA_200', 'ADX_14', 'VWAP_D', 'CMF_20']
+        available_columns = [col for col in target_columns if col in df.columns]
+        recent_data = df.tail(5)[available_columns].to_dict('records')
 
         sys_prompt = "You are a specialized AI in quantitative technical analysis tracking Smart Money. ALWAYS return strictly valid JSON without markdown formatting."
         user_prompt = f"""

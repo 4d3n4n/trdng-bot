@@ -61,7 +61,8 @@ class CryptoBot:
                     break # Stop the bot
 
                 # 2. Fetch Market Data
-                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME)
+                # Limit must be > 200 to accommodate EMA_200. Using 500.
+                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME, limit=500)
                 if df is None or df.empty:
                     logger.warning("No data fetched. Skipping iteration.")
                     await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
