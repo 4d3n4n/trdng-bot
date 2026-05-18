@@ -15,6 +15,15 @@ class QuantitativeStrategy:
             df.ta.rsi(length=14, append=True)
             df.ta.bbands(length=20, std=2, append=True)
 
+            # Trend & Direction: EMA, ADX, SuperTrend
+            df.ta.ema(length=50, append=True)
+            df.ta.ema(length=200, append=True)
+            df.ta.adx(length=14, append=True)
+            df.ta.supertrend(length=7, multiplier=3, append=True)
+
+            # Momentum/Oscillator: Stochastic RSI
+            df.ta.stochrsi(length=14, append=True)
+
             # Volatility: ATR
             df.ta.atr(length=Config.ATR_PERIOD, append=True)
 
@@ -47,15 +56,46 @@ class QuantitativeStrategy:
         bb_lower = latest['BBL_20_2.0']
         bb_upper = latest['BBU_20_2.0']
 
+        # New indicators
+        ema_50 = latest.get('EMA_50')
+        ema_200 = latest.get('EMA_200')
+        adx = latest.get('ADX_14')
+        stochrsi_k = latest.get('STOCHRSIk_14_14_3_3')
+        stochrsi_d = latest.get('STOCHRSId_14_14_3_3')
+        supertrend_dir = latest.get('SUPERTd_7_3.0')
+
         signal = 'HOLD'
 
-        # BUY Logic (Mean Reversion oversold + Momentum bullish crossover)
-        if rsi < 35 and close_price <= bb_lower and macd > macd_signal:
-            signal = 'BUY'
+        # Default to previous logic if new indicators failed to calculate
+        if ema_200 is None or supertrend_dir is None:
+            # Fallback Logic
+            if rsi < 35 and close_price <= bb_lower and macd > macd_signal:
+                signal = 'BUY'
+            elif rsi > 65 and close_price >= bb_upper and macd < macd_signal:
+                signal = 'SELL'
+            return signal
 
-        # SELL Logic (Mean Reversion overbought + Momentum bearish crossover)
-        elif rsi > 65 and close_price >= bb_upper and macd < macd_signal:
-            signal = 'SELL'
+        # Enhanced BUY Logic:
+        # - Price above EMA 200 (Long term uptrend)
+        # - Supertrend is Bullish (1)
+        # - ADX > 20 (Strong trend)
+        # - Stochastic RSI oversold and crossing up or RSI oversold + MACD Bullish
+        buy_trend_ok = close_price > ema_200 and supertrend_dir == 1 and adx > 20
+        buy_momentum_ok = (stochrsi_k < 20 and stochrsi_k > stochrsi_d) or (rsi < 40 and macd > macd_signal)
+
+        if buy_trend_ok and buy_momentum_ok and close_price <= bb_lower:
+             signal = 'BUY'
+
+        # Enhanced SELL Logic:
+        # - Price below EMA 200 (Long term downtrend)
+        # - Supertrend is Bearish (-1)
+        # - ADX > 20 (Strong trend)
+        # - Stochastic RSI overbought and crossing down or RSI overbought + MACD Bearish
+        sell_trend_ok = close_price < ema_200 and supertrend_dir == -1 and adx > 20
+        sell_momentum_ok = (stochrsi_k > 80 and stochrsi_k < stochrsi_d) or (rsi > 60 and macd < macd_signal)
+
+        if sell_trend_ok and sell_momentum_ok and close_price >= bb_upper:
+             signal = 'SELL'
 
         return signal
 
@@ -67,98 +107,3 @@ class QuantitativeStrategy:
         latest = df.iloc[-1]
         atr_col = f"ATRr_{Config.ATR_PERIOD}"
         return latest.get(atr_col, None)
-7. exchange_api.py
-(Le connecteur à Binance)
-
-import ccxt
-import pandas as pd
-from loguru import logger
-from config import Config
-
-class ExchangeAPI:
-    def __init__(self):
-        exchange_class = getattr(ccxt, Config.EXCHANGE_ID)
-        self.exchange = exchange_class({
-            'apiKey': Config.API_KEY,
-            'secret': Config.API_SECRET,
-            'enableRateLimit': True,
-        })
-
-        # Enable Testnet
-        if Config.TESTNET:
-            self.exchange.set_sandbox_mode(True)
-            logger.info(f"Connected to {Config.EXCHANGE_ID} in TESTNET mode.")
-        else:
-            logger.warning(f"Connected to {Config.EXCHANGE_ID} in LIVE mode. Real funds at risk!")
-
-        self.exchange.load_markets()
-
-    def get_ohlcv(self, symbol, timeframe, limit=100):
-        """Fetch OHLCV data and return as pandas DataFrame."""
-        try:
-            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
-            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
-            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
-            return df
-        except Exception as e:
-            logger.error(f"Error fetching OHLCV data: {e}")
-            return None
-
-    def get_balance(self, asset="USDT"):
-        """Get the free balance for a specific asset."""
-        try:
-            balance = self.exchange.fetch_balance()
-            return balance.get(asset, {}).get('free', 0.0)
-        except Exception as e:
-            logger.error(f"Error fetching balance: {e}")
-            return 0.0
-
-    def get_total_equity(self, symbol="BTC/USDT"):
-        """Calculate total equity in quote currency (e.g. USDT) based on free quote asset + (free base asset * current price)."""
-        try:
-            base_asset = symbol.split('/')[0]
-            quote_asset = symbol.split('/')[1]
-
-            quote_balance = self.get_balance(quote_asset)
-            base_balance = self.get_balance(base_asset)
-
-            if base_balance > 0:
-                current_price = self.get_current_price(symbol)
-                return quote_balance + (base_balance * current_price)
-            else:
-                return quote_balance
-
-        except Exception as e:
-            logger.error(f"Error calculating total equity: {e}")
-            return self.get_balance(symbol.split('/')[1])
-
-    def get_current_price(self, symbol):
-        """Get the current ticker price."""
-        try:
-            ticker = self.exchange.fetch_ticker(symbol)
-            return ticker['last']
-        except Exception as e:
-            logger.error(f"Error fetching ticker price for {symbol}: {e}")
-            return None
-
-    def create_market_order(self, symbol, side, amount):
-        """Execute a market order."""
-        try:
-            logger.info(f"Executing MARKET {side} order for {amount} of {symbol}")
-            order = self.exchange.create_market_order(symbol, side, amount)
-            return order
-        except Exception as e:
-            logger.error(f"Failed to execute market order: {e}")
-            return None
-
-    def create_stop_loss_order(self, symbol, side, amount, stop_price):
-        """Execute a stop loss order. Note: CCXT params format depends on the exchange."""
-        try:
-            logger.info(f"Placing STOP_LOSS {side} order for {amount} of {symbol} at {stop_price}")
-            params = {'stopPrice': stop_price}
-            # For simplicity, using create_order directly with type='stop_market' or similar based on exchange support
-            order = self.exchange.create_order(symbol, 'stop_market', side, amount, params=params)
-            return order
-        except Exception as e:
-            logger.error(f"Failed to execute stop loss order: {e}")
-            return None

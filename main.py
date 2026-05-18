@@ -3,13 +3,13 @@ from loguru import logger
 from config import Config
 from exchange_api import ExchangeAPI
 from strategies import QuantitativeStrategy
-from ai_agent import AIAgent
+from ai_agent import MasterOrchestratorAgent
 
 class CryptoBot:
     def __init__(self):
         logger.add("trading_bot.log", rotation="10 MB", retention="10 days", level="INFO")
         self.api = ExchangeAPI()
-        self.ai = AIAgent()
+        self.orchestrator = MasterOrchestratorAgent()
         self.strategy = QuantitativeStrategy()
 
         # Risk Management State
@@ -95,59 +95,65 @@ class CryptoBot:
 
                 # 5. Process Signal
                 if quant_signal in ['BUY', 'SELL']:
-                    # 6. Dual AI Agent Validation (Technical + News)
-                    is_valid = self.ai.get_dual_agent_decision(Config.SYMBOL, quant_signal, df_with_indicators)
+                    atr = self.strategy.get_latest_atr(df_with_indicators)
 
-                    if is_valid:
-                        logger.info("Trade Validated by BOTH AI Agents! Proceeding to execution.")
+                    if not current_price or not atr:
+                        logger.error("Could not fetch current price or ATR. Trade aborted.")
+                        await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
+                        continue
 
-                        atr = self.strategy.get_latest_atr(df_with_indicators)
+                    # 6. Multi-Agent Swarm Validation
+                    decision = self.orchestrator.get_final_decision(Config.SYMBOL, quant_signal, df_with_indicators, atr)
 
-                        if current_price and atr:
-                            # Determine Trade Type
-                            side = 'buy' if quant_signal == 'BUY' else 'sell'
+                    if decision.get("execute", False):
+                        logger.info("Trade Validated by the Multi-Agent Swarm! Proceeding to execution.")
 
-                            # Base asset validation for Spot Market (e.g., BTC balance)
-                            base_asset = Config.SYMBOL.split('/')[0]
-                            base_balance = self.api.get_balance(base_asset)
+                        # Determine Trade Type
+                        side = 'buy' if quant_signal == 'BUY' else 'sell'
 
-                            if side == 'sell' and base_balance <= 0:
-                                logger.warning(f"Strategy signaled SELL but no {base_asset} available. Skipping trade on Spot market.")
-                                continue
+                        # Base asset validation for Spot Market (e.g., BTC balance)
+                        base_asset = Config.SYMBOL.split('/')[0]
+                        base_balance = self.api.get_balance(base_asset)
 
-                            # 6. Risk Management & Position Sizing
-                            stop_loss_distance = atr * Config.STOP_LOSS_ATR_MULTIPLIER
+                        if side == 'sell' and base_balance <= 0:
+                            logger.warning(f"Strategy signaled SELL but no {base_asset} available. Skipping trade on Spot market.")
+                            continue
 
-                            if side == 'buy':
-                                position_size = self.calculate_position_size(current_price)
-                            else:
-                                # For a sell, we sell our whole position (or could implement fractional selling)
-                                position_size = base_balance
+                        # 7. Dynamic Risk Management & Position Sizing
+                        # Use dynamic multipliers from the Risk Manager
+                        sl_multiplier = decision.get("sl_multiplier", Config.STOP_LOSS_ATR_MULTIPLIER)
+                        tp_multiplier = decision.get("tp_multiplier", Config.TAKE_PROFIT_ATR_MULTIPLIER)
 
-                            if position_size > 0:
-                                # Execute Trade
-                                order = self.api.create_market_order(Config.SYMBOL, side, position_size)
+                        stop_loss_distance = atr * sl_multiplier
+                        tp_distance = atr * tp_multiplier
 
-                                if order:
-                                    logger.success(f"Successfully executed {side} order for {position_size} {Config.SYMBOL} at ~{current_price}")
-
-                                    if side == 'buy':
-                                        # Set Stop Loss & Take Profit
-                                        self.sl_price = current_price - stop_loss_distance
-                                        tp_distance = atr * Config.TAKE_PROFIT_ATR_MULTIPLIER
-                                        self.tp_price = current_price + tp_distance
-                                        logger.info(f"Virtual Stop Loss set at: {self.sl_price}")
-                                        logger.info(f"Virtual Take Profit set at: {self.tp_price}")
-                                    else:
-                                        # Reset state after selling
-                                        self.sl_price = None
-                                        self.tp_price = None
-                            else:
-                                logger.warning("Calculated position size is 0. Trade aborted.")
+                        if side == 'buy':
+                            position_size = self.calculate_position_size(current_price)
                         else:
-                            logger.error("Could not fetch current price or ATR. Trade aborted.")
+                            # For a sell, we sell our whole position (or could implement fractional selling)
+                            position_size = base_balance
+
+                        if position_size > 0:
+                            # Execute Trade
+                            order = self.api.create_market_order(Config.SYMBOL, side, position_size)
+
+                            if order:
+                                logger.success(f"Successfully executed {side} order for {position_size} {Config.SYMBOL} at ~{current_price}")
+
+                                if side == 'buy':
+                                    # Set Stop Loss & Take Profit dynamically
+                                    self.sl_price = current_price - stop_loss_distance
+                                    self.tp_price = current_price + tp_distance
+                                    logger.info(f"Virtual Stop Loss set at: {self.sl_price} (ATR Mul: {sl_multiplier})")
+                                    logger.info(f"Virtual Take Profit set at: {self.tp_price} (ATR Mul: {tp_multiplier})")
+                                else:
+                                    # Reset state after selling
+                                    self.sl_price = None
+                                    self.tp_price = None
+                        else:
+                            logger.warning("Calculated position size is 0. Trade aborted.")
                     else:
-                        logger.info("Trade Rejected by AI.")
+                        logger.info("Trade Rejected by Multi-Agent Swarm.")
                 else:
                     logger.debug("No trade signal. Holding.")
 
