@@ -1,0 +1,9 @@
+ccxt
+python-dotenv
+pandas
+pandas-ta
+openai
+loguru
+streamlit
+plotly
+feedparser
