@@ -24,9 +24,29 @@ class ExchangeAPI:
     def get_ohlcv(self, symbol, timeframe, limit=100):
         """Fetch OHLCV data and return as pandas DataFrame."""
         try:
+            # Custom handler for 10m timeframe (not natively supported by Binance)
+            is_custom_10m = False
+            if timeframe == "10m":
+                timeframe = "5m"
+                limit = limit * 2
+                is_custom_10m = True
+
             ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
             df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
             df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+
+            if is_custom_10m and not df.empty:
+                # Resample 5m data into 10m data
+                df.set_index('timestamp', inplace=True)
+                df = df.resample('10min').agg({
+                    'open': 'first',
+                    'high': 'max',
+                    'low': 'min',
+                    'close': 'last',
+                    'volume': 'sum'
+                }).dropna()
+                df.reset_index(inplace=True)
+
             return df
         except Exception as e:
             logger.error(f"Error fetching OHLCV data: {e}")

@@ -28,14 +28,22 @@ class TechnicalAnalystAgent(BaseAgent):
     def analyze_technicals(self, symbol: str, quant_signal: str, df: pd.DataFrame) -> dict:
         if not self.api_key or quant_signal == 'HOLD':
             return {"confidence_score": 100 if quant_signal != 'HOLD' else 0, "confirm": True if quant_signal != 'HOLD' else False}
+            
+        target_columns = ['close', 'volume', 'RSI_14', 'MACD_12_26_9', 'EMA_50', 'EMA_200', 'ADX_14', 'VWAP_D', 'CMF_20']
+        available_columns = [col for col in target_columns if col in df.columns]
+        recent_data = df.tail(5)[available_columns].to_dict('records')
 
-        recent_data = df.tail(5)[['close', 'volume', 'RSI_14', 'MACD_12_26_9', 'EMA_50', 'EMA_200', 'ADX_14']].to_dict('records')
-
-        sys_prompt = "You are a specialized AI in quantitative technical analysis. ALWAYS return strictly valid JSON without markdown formatting."
+        sys_prompt = "You are a specialized AI in quantitative technical analysis tracking Smart Money. ALWAYS return strictly valid JSON without markdown formatting."
         user_prompt = f"""
-        You are a senior technical analyst. The algorithmic system generated a '{quant_signal}' signal for {symbol}.
-        Here are the last 5 periods of technical indicators (Close Price, Volume, RSI, MACD, EMA 50/200, ADX):
+        You are a senior technical analyst and institutional flow expert. 
+        The algorithmic system generated a '{quant_signal}' signal for {symbol}.
+        Here are the last 5 periods of technical and institutional indicators:
+        (Close Price, Volume, RSI, MACD, EMA 50/200, ADX, VWAP, CMF_20)
         {json.dumps(recent_data, indent=2)}
+
+        Pay special attention to Institutional Indicators:
+        - VWAP (Volume Weighted Average Price): Price relative to VWAP indicates institutional bias.
+        - CMF (Chaikin Money Flow): >0 indicates Smart Money accumulation, <0 indicates distribution.
 
         Based on these indicators, assess the validity of the '{quant_signal}' signal.
         Respond STRICTLY in JSON format with two keys:
@@ -91,11 +99,11 @@ class RiskManagerAgent(BaseAgent):
         - ATR (Volatility): {atr}
         - Technical Analyst Confidence Score: {tech_score}/100
         - Fundamental News Sentiment Score: {news_score}/100
-
+        
         Calculate the optimal Stop-Loss and Take-Profit ATR multipliers.
         Standard default SL is {Config.STOP_LOSS_ATR_MULTIPLIER} and TP is {Config.TAKE_PROFIT_ATR_MULTIPLIER}.
         Adjust these to be wider or tighter based on confidence and volatility.
-
+        
         Respond STRICTLY in JSON format with two keys:
         - "sl_multiplier": float (e.g., 1.5)
         - "tp_multiplier": float (e.g., 3.0)
@@ -119,7 +127,7 @@ class MasterOrchestratorAgent:
         # 1. Technical Analysis
         tech_analysis = self.tech_agent.analyze_technicals(symbol, quant_signal, df)
         logger.info(f"Technical Agent: {tech_analysis}")
-
+        
         if not tech_analysis.get('confirm', False):
             logger.info("❌ Technical Agent Rejected the trade.")
             return {"execute": False}
@@ -127,15 +135,15 @@ class MasterOrchestratorAgent:
         # 2. Fundamental Analysis
         fund_analysis = self.fund_agent.analyze_news(symbol, quant_signal)
         logger.info(f"Fundamental Agent: {fund_analysis}")
-
+        
         if not fund_analysis.get('confirm', False):
             logger.info("❌ Fundamental Agent Rejected the trade.")
             return {"execute": False}
 
         # 3. Risk Management
         risk_params = self.risk_agent.evaluate_risk(
-            atr,
-            tech_analysis.get('confidence_score', 50),
+            atr, 
+            tech_analysis.get('confidence_score', 50), 
             fund_analysis.get('news_sentiment_score', 50)
         )
         logger.info(f"Risk Manager Agent: Assigned Risk Parameters - {risk_params}")

@@ -61,7 +61,8 @@ class CryptoBot:
                     break # Stop the bot
 
                 # 2. Fetch Market Data
-                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME)
+                # Limit must be > 200 to accommodate EMA_200. Using 500.
+                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME, limit=500)
                 if df is None or df.empty:
                     logger.warning("No data fetched. Skipping iteration.")
                     await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
@@ -96,7 +97,7 @@ class CryptoBot:
                 # 5. Process Signal
                 if quant_signal in ['BUY', 'SELL']:
                     atr = self.strategy.get_latest_atr(df_with_indicators)
-
+                    
                     if not current_price or not atr:
                         logger.error("Could not fetch current price or ATR. Trade aborted.")
                         await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
@@ -123,7 +124,7 @@ class CryptoBot:
                         # Use dynamic multipliers from the Risk Manager
                         sl_multiplier = decision.get("sl_multiplier", Config.STOP_LOSS_ATR_MULTIPLIER)
                         tp_multiplier = decision.get("tp_multiplier", Config.TAKE_PROFIT_ATR_MULTIPLIER)
-
+                        
                         stop_loss_distance = atr * sl_multiplier
                         tp_distance = atr * tp_multiplier
 

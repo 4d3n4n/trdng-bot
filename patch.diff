@@ -1,0 +1,786 @@
+diff --git a/ai_agent.py b/ai_agent.py
+index be2a70d..5535d79 100644
+--- a/ai_agent.py
++++ b/ai_agent.py
+@@ -1,157 +1,156 @@
+-from loguru import logger
+-import pandas as pd
+-from config import Config
+ import json
+ import feedparser
++import pandas as pd
++from loguru import logger
++from config import Config
+ from llm_wrapper import query_llm
+ 
+-class AIAgent:
++class BaseAgent:
+     def __init__(self):
+         self.api_key = Config.AI_API_KEY
+-        self.rss_url = "https://cointelegraph.com/rss"
+         if not self.api_key:
+-            logger.warning("AI_API_KEY is not set. AI Agent will be bypassed.")
++            logger.warning(f"AI_API_KEY missing. {self.__class__.__name__} will bypass AI.")
+ 
+-    def fetch_recent_news(self, limit=5):
+-        """Fetch the latest headlines from crypto RSS feeds."""
++    def parse_json_response(self, response_str: str, default_fallback: dict):
+         try:
+-            feed = feedparser.parse(self.rss_url)
+-            headlines = [entry.title for entry in feed.entries[:limit]]
+-            return headlines
+-        except Exception as e:
+-            logger.error(f"Failed to fetch RSS news: {e}")
+-            return []
+-
+-    def validate_technical_sentiment(self, symbol: str, quant_signal: str, df: pd.DataFrame) -> bool:
+-        """
+-        Query the LLM to get a sentiment score and confirm/reject the quantitative signal.
+-        Returns True if the AI confirms the signal, False otherwise.
++            if not response_str:
++                return default_fallback
++            if response_str.startswith('```json'):
++                response_str = response_str[7:-3]
++            elif response_str.startswith('```'):
++                response_str = response_str[3:-3]
++            return json.loads(response_str)
++        except json.JSONDecodeError as e:
++            logger.error(f"Failed to parse JSON response: {response_str} - {e}")
++            return default_fallback
++
++class TechnicalAnalystAgent(BaseAgent):
++    def analyze_technicals(self, symbol: str, quant_signal: str, df: pd.DataFrame) -> dict:
++        if not self.api_key or quant_signal == 'HOLD':
++            return {"confidence_score": 100 if quant_signal != 'HOLD' else 0, "confirm": True if quant_signal != 'HOLD' else False}
++            
++        target_columns = ['close', 'volume', 'RSI_14', 'MACD_12_26_9', 'EMA_50', 'EMA_200', 'ADX_14', 'VWAP_D', 'CMF_20']
++        available_columns = [col for col in target_columns if col in df.columns]
++        recent_data = df.tail(5)[available_columns].to_dict('records')
++
++        sys_prompt = "You are a specialized AI in quantitative technical analysis tracking Smart Money. ALWAYS return strictly valid JSON without markdown formatting."
++        user_prompt = f"""
++        You are a senior technical analyst and institutional flow expert. 
++        The algorithmic system generated a '{quant_signal}' signal for {symbol}.
++        Here are the last 5 periods of technical and institutional indicators:
++        (Close Price, Volume, RSI, MACD, EMA 50/200, ADX, VWAP, CMF_20)
++        {json.dumps(recent_data, indent=2)}
++
++        Pay special attention to Institutional Indicators:
++        - VWAP (Volume Weighted Average Price): Price relative to VWAP indicates institutional bias.
++        - CMF (Chaikin Money Flow): >0 indicates Smart Money accumulation, <0 indicates distribution.
++
++        Based on these indicators, assess the validity of the '{quant_signal}' signal.
++        Respond STRICTLY in JSON format with two keys:
++        - "confidence_score": an integer from 0 (completely disagree) to 100 (fully agree with signal).
++        - "confirm": boolean (true if you validate the trade, false otherwise).
+         """
+-        if not self.api_key:
+-            # If no API key, bypass AI and trust the quant signal
+-            return True
++        response = query_llm(sys_prompt, user_prompt).strip()
++        return self.parse_json_response(response, {"confidence_score": 50, "confirm": True})
+ 
+-        if quant_signal == 'HOLD':
+-            return False
++class FundamentalAgent(BaseAgent):
++    def __init__(self):
++        super().__init__()
++        self.rss_url = "https://cointelegraph.com/rss"
+ 
++    def fetch_recent_news(self, limit=5):
+         try:
+-            # Prepare summary of recent market data
+-            recent_data = df.tail(5)[['close', 'volume', 'RSI_14', 'MACD_12_26_9']].to_dict('records')
+-
+-            system_prompt = "You are a specialized AI in financial market analysis. ALWAYS return JSON."
+-
+-            user_prompt = f"""
+-            You are a senior quantitative analyst and crypto trading expert.
+-            The algorithmic system has generated a '{quant_signal}' signal for {symbol}.
+-            Here are the last 5 periods of data (Close Price, Volume, RSI, MACD):
+-            {json.dumps(recent_data, indent=2)}
+-
+-            Based on this technical data, do you confirm the '{quant_signal}' signal?
+-            Respond strictly in JSON format with two keys:
+-            - "sentiment_score": an integer from 0 (very bearish) to 100 (very bullish).
+-            - "confirm": a boolean (true if you validate the trade, false otherwise).
+-            """
+-
+-            result_str = query_llm(system_prompt, user_prompt).strip()
+-
+-            if not result_str:
+-                return False
+-
+-            # Ensure we parse the JSON correctly
+-            # (In production, use function calling or more robust parsing)
+-            try:
+-                # Strip potential markdown formatting
+-                if result_str.startswith('```json'):
+-                    result_str = result_str[7:-3]
+-
+-                result = json.loads(result_str)
+-                confirm = result.get('confirm', False)
+-                score = result.get('sentiment_score', 50)
+-
+-                logger.info(f"AI Sentiment Score: {score}/100. AI Confirmation: {confirm}")
+-                return confirm
+-
+-            except json.JSONDecodeError:
+-                logger.error(f"Failed to parse AI technical response: {result_str}")
+-                return False
+-
++            feed = feedparser.parse(self.rss_url)
++            return [entry.title for entry in feed.entries[:limit]]
+         except Exception as e:
+-            logger.error(f"Error during AI technical validation: {e}")
+-            return False
++            logger.error(f"Failed to fetch RSS news: {e}")
++            return []
+ 
+-    def validate_news_sentiment(self, symbol: str, quant_signal: str) -> bool:
+-        """
+-        Query the LLM to get a news sentiment score based on recent headlines.
+-        Returns True if news is supportive or neutral, False if news is heavily against the trade.
+-        """
+-        if not self.api_key:
+-            return True
++    def analyze_news(self, symbol: str, quant_signal: str) -> dict:
++        if not self.api_key or quant_signal == 'HOLD':
++             return {"news_sentiment_score": 50, "confirm": True}
+ 
+         headlines = self.fetch_recent_news()
+         if not headlines:
+-            # If no news fetched, don't block the trade
+-            return True
+-
+-        try:
+-            system_prompt = "You are a specialized AI in crypto news fundamental analysis. ALWAYS return JSON."
+-
+-            user_prompt = f"""
+-            You are a senior crypto fundamental analyst.
+-            The algorithmic system has generated a '{quant_signal}' signal for {symbol}.
+-            Here are the latest cryptocurrency news headlines:
+-            {json.dumps(headlines, indent=2)}
+-
+-            Based strictly on these headlines, is there any catastrophic news that should cancel this '{quant_signal}' trade?
+-            If the signal is BUY, catastrophic news includes hacks, regulations, or massive dumps.
+-            If the signal is SELL, catastrophic news includes massive unexpected bullish adoption.
+-
+-            Respond strictly in JSON format with two keys:
+-            - "news_score": an integer from 0 (very bearish) to 100 (very bullish).
+-            - "confirm": a boolean (false ONLY if the news violently contradicts the '{quant_signal}' signal, otherwise true).
+-            """
+-
+-            result_str = query_llm(system_prompt, user_prompt).strip()
+-
+-            if not result_str:
+-                return False
+-
+-            try:
+-                if result_str.startswith('```json'):
+-                    result_str = result_str[7:-3]
+-
+-                result = json.loads(result_str)
+-                confirm = result.get('confirm', True)
+-                score = result.get('news_score', 50)
+-
+-                logger.info(f"AI News Sentiment Score: {score}/100. News Confirmation: {confirm}")
+-                return confirm
++            return {"news_sentiment_score": 50, "confirm": True}
++
++        sys_prompt = "You are a specialized AI in crypto fundamentals and news sentiment analysis. ALWAYS return strictly valid JSON without markdown formatting."
++        user_prompt = f"""
++        You are a senior crypto fundamental analyst. We are considering a '{quant_signal}' trade for {symbol}.
++        Latest headlines:
++        {json.dumps(headlines, indent=2)}
++
++        Is there any catastrophic news (hacks, major regulation, extreme FUD) that invalidates a BUY, or extreme bullish adoption invalidating a SELL?
++        Respond STRICTLY in JSON format with two keys:
++        - "news_sentiment_score": an integer from 0 (very bearish) to 100 (very bullish).
++        - "confirm": boolean (false ONLY if the news violently contradicts the '{quant_signal}' signal, otherwise true).
++        """
++        response = query_llm(sys_prompt, user_prompt).strip()
++        return self.parse_json_response(response, {"news_sentiment_score": 50, "confirm": True})
+ 
+-            except json.JSONDecodeError:
+-                logger.error(f"Failed to parse AI news response: {result_str}")
+-                return False
++class RiskManagerAgent(BaseAgent):
++    def evaluate_risk(self, atr: float, tech_score: int, news_score: int) -> dict:
++        if not self.api_key:
++             return {"sl_multiplier": Config.STOP_LOSS_ATR_MULTIPLIER, "tp_multiplier": Config.TAKE_PROFIT_ATR_MULTIPLIER}
++
++        sys_prompt = "You are a highly conservative AI Risk Manager. ALWAYS return strictly valid JSON without markdown formatting."
++        user_prompt = f"""
++        Given the current market conditions:
++        - ATR (Volatility): {atr}
++        - Technical Analyst Confidence Score: {tech_score}/100
++        - Fundamental News Sentiment Score: {news_score}/100
++        
++        Calculate the optimal Stop-Loss and Take-Profit ATR multipliers.
++        Standard default SL is {Config.STOP_LOSS_ATR_MULTIPLIER} and TP is {Config.TAKE_PROFIT_ATR_MULTIPLIER}.
++        Adjust these to be wider or tighter based on confidence and volatility.
++        
++        Respond STRICTLY in JSON format with two keys:
++        - "sl_multiplier": float (e.g., 1.5)
++        - "tp_multiplier": float (e.g., 3.0)
++        """
++        response = query_llm(sys_prompt, user_prompt).strip()
++        default_risk = {"sl_multiplier": Config.STOP_LOSS_ATR_MULTIPLIER, "tp_multiplier": Config.TAKE_PROFIT_ATR_MULTIPLIER}
++        return self.parse_json_response(response, default_risk)
+ 
+-        except Exception as e:
+-            logger.error(f"Error during AI news validation: {e}")
+-            return False
++class MasterOrchestratorAgent:
++    def __init__(self):
++        self.tech_agent = TechnicalAnalystAgent()
++        self.fund_agent = FundamentalAgent()
++        self.risk_agent = RiskManagerAgent()
+ 
+-    def get_dual_agent_decision(self, symbol: str, quant_signal: str, df: pd.DataFrame) -> bool:
+-        """
+-        Master method requiring BOTH Technical and News AI agents to validate the trade.
+-        """
++    def get_final_decision(self, symbol: str, quant_signal: str, df: pd.DataFrame, atr: float) -> dict:
+         if quant_signal == 'HOLD':
+-            return False
++            return {"execute": False}
+ 
+-        logger.info(f"Consulting Dual AI Agents for {quant_signal} on {symbol}...")
++        logger.info(f"Orchestrator initiating Multi-Agent analysis for {quant_signal} on {symbol}...")
+ 
+-        tech_valid = self.validate_technical_sentiment(symbol, quant_signal, df)
+-        if not tech_valid:
++        # 1. Technical Analysis
++        tech_analysis = self.tech_agent.analyze_technicals(symbol, quant_signal, df)
++        logger.info(f"Technical Agent: {tech_analysis}")
++        
++        if not tech_analysis.get('confirm', False):
+             logger.info("❌ Technical Agent Rejected the trade.")
+-            return False
+-
+-        news_valid = self.validate_news_sentiment(symbol, quant_signal)
+-        if not news_valid:
+-            logger.info("❌ News Agent Rejected the trade due to conflicting fundamentals.")
+-            return False
+-
+-        logger.info("✅ Dual AI Agents CONFIRMED the trade.")
+-        return True
++            return {"execute": False}
++
++        # 2. Fundamental Analysis
++        fund_analysis = self.fund_agent.analyze_news(symbol, quant_signal)
++        logger.info(f"Fundamental Agent: {fund_analysis}")
++        
++        if not fund_analysis.get('confirm', False):
++            logger.info("❌ Fundamental Agent Rejected the trade.")
++            return {"execute": False}
++
++        # 3. Risk Management
++        risk_params = self.risk_agent.evaluate_risk(
++            atr, 
++            tech_analysis.get('confidence_score', 50), 
++            fund_analysis.get('news_sentiment_score', 50)
++        )
++        logger.info(f"Risk Manager Agent: Assigned Risk Parameters - {risk_params}")
++
++        logger.info("✅ Multi-Agent Swarm CONFIRMED the trade.")
++        return {
++            "execute": True,
++            "sl_multiplier": risk_params.get('sl_multiplier', Config.STOP_LOSS_ATR_MULTIPLIER),
++            "tp_multiplier": risk_params.get('tp_multiplier', Config.TAKE_PROFIT_ATR_MULTIPLIER)
++        }
+diff --git a/exchange_api.py b/exchange_api.py
+new file mode 100644
+index 0000000..a7a6b2f
+--- /dev/null
++++ b/exchange_api.py
+@@ -0,0 +1,112 @@
++import ccxt
++import pandas as pd
++from loguru import logger
++from config import Config
++
++class ExchangeAPI:
++    def __init__(self):
++        exchange_class = getattr(ccxt, Config.EXCHANGE_ID)
++        self.exchange = exchange_class({
++            'apiKey': Config.API_KEY,
++            'secret': Config.API_SECRET,
++            'enableRateLimit': True,
++        })
++
++        # Enable Testnet
++        if Config.TESTNET:
++            self.exchange.set_sandbox_mode(True)
++            logger.info(f"Connected to {Config.EXCHANGE_ID} in TESTNET mode.")
++        else:
++            logger.warning(f"Connected to {Config.EXCHANGE_ID} in LIVE mode. Real funds at risk!")
++
++        self.exchange.load_markets()
++
++    def get_ohlcv(self, symbol, timeframe, limit=100):
++        """Fetch OHLCV data and return as pandas DataFrame."""
++        try:
++            # Custom handler for 10m timeframe (not natively supported by Binance)
++            is_custom_10m = False
++            if timeframe == "10m":
++                timeframe = "5m"
++                limit = limit * 2
++                is_custom_10m = True
++
++            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
++            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
++            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
++
++            if is_custom_10m and not df.empty:
++                # Resample 5m data into 10m data
++                df.set_index('timestamp', inplace=True)
++                df = df.resample('10min').agg({
++                    'open': 'first',
++                    'high': 'max',
++                    'low': 'min',
++                    'close': 'last',
++                    'volume': 'sum'
++                }).dropna()
++                df.reset_index(inplace=True)
++
++            return df
++        except Exception as e:
++            logger.error(f"Error fetching OHLCV data: {e}")
++            return None
++
++    def get_balance(self, asset="USDT"):
++        """Get the free balance for a specific asset."""
++        try:
++            balance = self.exchange.fetch_balance()
++            return balance.get(asset, {}).get('free', 0.0)
++        except Exception as e:
++            logger.error(f"Error fetching balance: {e}")
++            return 0.0
++
++    def get_total_equity(self, symbol="BTC/USDT"):
++        """Calculate total equity in quote currency (e.g. USDT) based on free quote asset + (free base asset * current price)."""
++        try:
++            base_asset = symbol.split('/')[0]
++            quote_asset = symbol.split('/')[1]
++
++            quote_balance = self.get_balance(quote_asset)
++            base_balance = self.get_balance(base_asset)
++
++            if base_balance > 0:
++                current_price = self.get_current_price(symbol)
++                return quote_balance + (base_balance * current_price)
++            else:
++                return quote_balance
++
++        except Exception as e:
++            logger.error(f"Error calculating total equity: {e}")
++            return self.get_balance(symbol.split('/')[1])
++
++    def get_current_price(self, symbol):
++        """Get the current ticker price."""
++        try:
++            ticker = self.exchange.fetch_ticker(symbol)
++            return ticker['last']
++        except Exception as e:
++            logger.error(f"Error fetching ticker price for {symbol}: {e}")
++            return None
++
++    def create_market_order(self, symbol, side, amount):
++        """Execute a market order."""
++        try:
++            logger.info(f"Executing MARKET {side} order for {amount} of {symbol}")
++            order = self.exchange.create_market_order(symbol, side, amount)
++            return order
++        except Exception as e:
++            logger.error(f"Failed to execute market order: {e}")
++            return None
++
++    def create_stop_loss_order(self, symbol, side, amount, stop_price):
++        """Execute a stop loss order. Note: CCXT params format depends on the exchange."""
++        try:
++            logger.info(f"Placing STOP_LOSS {side} order for {amount} of {symbol} at {stop_price}")
++            params = {'stopPrice': stop_price}
++            # For simplicity, using create_order directly with type='stop_market' or similar based on exchange support
++            order = self.exchange.create_order(symbol, 'stop_market', side, amount, params=params)
++            return order
++        except Exception as e:
++            logger.error(f"Failed to execute stop loss order: {e}")
++            return None
+diff --git a/main.py b/main.py
+index 1859c1a..c8f152e 100644
+--- a/main.py
++++ b/main.py
+@@ -3,13 +3,13 @@ from loguru import logger
+ from config import Config
+ from exchange_api import ExchangeAPI
+ from strategies import QuantitativeStrategy
+-from ai_agent import AIAgent
++from ai_agent import MasterOrchestratorAgent
+ 
+ class CryptoBot:
+     def __init__(self):
+         logger.add("trading_bot.log", rotation="10 MB", retention="10 days", level="INFO")
+         self.api = ExchangeAPI()
+-        self.ai = AIAgent()
++        self.orchestrator = MasterOrchestratorAgent()
+         self.strategy = QuantitativeStrategy()
+ 
+         # Risk Management State
+@@ -61,7 +61,8 @@ class CryptoBot:
+                     break # Stop the bot
+ 
+                 # 2. Fetch Market Data
+-                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME)
++                # Limit must be > 200 to accommodate EMA_200. Using 500.
++                df = self.api.get_ohlcv(Config.SYMBOL, Config.TIMEFRAME, limit=500)
+                 if df is None or df.empty:
+                     logger.warning("No data fetched. Skipping iteration.")
+                     await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
+@@ -95,59 +96,65 @@ class CryptoBot:
+ 
+                 # 5. Process Signal
+                 if quant_signal in ['BUY', 'SELL']:
+-                    # 6. Dual AI Agent Validation (Technical + News)
+-                    is_valid = self.ai.get_dual_agent_decision(Config.SYMBOL, quant_signal, df_with_indicators)
+-
+-                    if is_valid:
+-                        logger.info("Trade Validated by BOTH AI Agents! Proceeding to execution.")
+-
+-                        atr = self.strategy.get_latest_atr(df_with_indicators)
+-
+-                        if current_price and atr:
+-                            # Determine Trade Type
+-                            side = 'buy' if quant_signal == 'BUY' else 'sell'
+-
+-                            # Base asset validation for Spot Market (e.g., BTC balance)
+-                            base_asset = Config.SYMBOL.split('/')[0]
+-                            base_balance = self.api.get_balance(base_asset)
+-
+-                            if side == 'sell' and base_balance <= 0:
+-                                logger.warning(f"Strategy signaled SELL but no {base_asset} available. Skipping trade on Spot market.")
+-                                continue
+-
+-                            # 6. Risk Management & Position Sizing
+-                            stop_loss_distance = atr * Config.STOP_LOSS_ATR_MULTIPLIER
+-
+-                            if side == 'buy':
+-                                position_size = self.calculate_position_size(current_price)
+-                            else:
+-                                # For a sell, we sell our whole position (or could implement fractional selling)
+-                                position_size = base_balance
+-
+-                            if position_size > 0:
+-                                # Execute Trade
+-                                order = self.api.create_market_order(Config.SYMBOL, side, position_size)
+-
+-                                if order:
+-                                    logger.success(f"Successfully executed {side} order for {position_size} {Config.SYMBOL} at ~{current_price}")
+-
+-                                    if side == 'buy':
+-                                        # Set Stop Loss & Take Profit
+-                                        self.sl_price = current_price - stop_loss_distance
+-                                        tp_distance = atr * Config.TAKE_PROFIT_ATR_MULTIPLIER
+-                                        self.tp_price = current_price + tp_distance
+-                                        logger.info(f"Virtual Stop Loss set at: {self.sl_price}")
+-                                        logger.info(f"Virtual Take Profit set at: {self.tp_price}")
+-                                    else:
+-                                        # Reset state after selling
+-                                        self.sl_price = None
+-                                        self.tp_price = None
+-                            else:
+-                                logger.warning("Calculated position size is 0. Trade aborted.")
++                    atr = self.strategy.get_latest_atr(df_with_indicators)
++                    
++                    if not current_price or not atr:
++                        logger.error("Could not fetch current price or ATR. Trade aborted.")
++                        await asyncio.sleep(Config.LOOP_INTERVAL_SEC)
++                        continue
++
++                    # 6. Multi-Agent Swarm Validation
++                    decision = self.orchestrator.get_final_decision(Config.SYMBOL, quant_signal, df_with_indicators, atr)
++
++                    if decision.get("execute", False):
++                        logger.info("Trade Validated by the Multi-Agent Swarm! Proceeding to execution.")
++
++                        # Determine Trade Type
++                        side = 'buy' if quant_signal == 'BUY' else 'sell'
++
++                        # Base asset validation for Spot Market (e.g., BTC balance)
++                        base_asset = Config.SYMBOL.split('/')[0]
++                        base_balance = self.api.get_balance(base_asset)
++
++                        if side == 'sell' and base_balance <= 0:
++                            logger.warning(f"Strategy signaled SELL but no {base_asset} available. Skipping trade on Spot market.")
++                            continue
++
++                        # 7. Dynamic Risk Management & Position Sizing
++                        # Use dynamic multipliers from the Risk Manager
++                        sl_multiplier = decision.get("sl_multiplier", Config.STOP_LOSS_ATR_MULTIPLIER)
++                        tp_multiplier = decision.get("tp_multiplier", Config.TAKE_PROFIT_ATR_MULTIPLIER)
++                        
++                        stop_loss_distance = atr * sl_multiplier
++                        tp_distance = atr * tp_multiplier
++
++                        if side == 'buy':
++                            position_size = self.calculate_position_size(current_price)
++                        else:
++                            # For a sell, we sell our whole position (or could implement fractional selling)
++                            position_size = base_balance
++
++                        if position_size > 0:
++                            # Execute Trade
++                            order = self.api.create_market_order(Config.SYMBOL, side, position_size)
++
++                            if order:
++                                logger.success(f"Successfully executed {side} order for {position_size} {Config.SYMBOL} at ~{current_price}")
++
++                                if side == 'buy':
++                                    # Set Stop Loss & Take Profit dynamically
++                                    self.sl_price = current_price - stop_loss_distance
++                                    self.tp_price = current_price + tp_distance
++                                    logger.info(f"Virtual Stop Loss set at: {self.sl_price} (ATR Mul: {sl_multiplier})")
++                                    logger.info(f"Virtual Take Profit set at: {self.tp_price} (ATR Mul: {tp_multiplier})")
++                                else:
++                                    # Reset state after selling
++                                    self.sl_price = None
++                                    self.tp_price = None
+                         else:
+-                            logger.error("Could not fetch current price or ATR. Trade aborted.")
++                            logger.warning("Calculated position size is 0. Trade aborted.")
+                     else:
+-                        logger.info("Trade Rejected by AI.")
++                        logger.info("Trade Rejected by Multi-Agent Swarm.")
+                 else:
+                     logger.debug("No trade signal. Holding.")
+ 
+diff --git a/strategies.py b/strategies.py
+index 42b10b1..12fdfd9 100644
+--- a/strategies.py
++++ b/strategies.py
+@@ -8,6 +8,10 @@ class QuantitativeStrategy:
+     def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+         """Add technical indicators to the dataframe using pandas-ta."""
+         try:
++            # Ensure timestamp is the index for time-based indicators like VWAP
++            if 'timestamp' in df.columns and df.index.name != 'timestamp':
++                df.set_index('timestamp', inplace=True)
++
+             # Momentum: MACD
+             df.ta.macd(fast=12, slow=26, signal=9, append=True)
+ 
+@@ -15,14 +19,42 @@ class QuantitativeStrategy:
+             df.ta.rsi(length=14, append=True)
+             df.ta.bbands(length=20, std=2, append=True)
+ 
++            # Trend & Direction: EMA, ADX, SuperTrend
++            df.ta.ema(length=50, append=True)
++            df.ta.ema(length=200, append=True)
++            df.ta.adx(length=14, append=True)
++            df.ta.supertrend(length=7, multiplier=3, append=True)
++            
++            # Institutional Smart Money: VWAP & Chaikin Money Flow (CMF)
++            df.ta.vwap(append=True)
++            df.ta.cmf(length=20, append=True)
++            
++            # Momentum/Oscillator: Stochastic RSI
++            df.ta.stochrsi(length=14, append=True)
++
+             # Volatility: ATR
+             df.ta.atr(length=Config.ATR_PERIOD, append=True)
+ 
+-            # Drop NaN values generated by indicator windows
+-            df.dropna(inplace=True)
++            # Drop NaN values generated by indicator windows.
++            # SUPERTs_7_3 is completely NaN in long uptrends. We only drop rows where critical indicators are missing.
++            # Dropna threshold: drop rows that have NaNs in the required calculation columns.
++            
++            # Handle pandas_ta version differences for Bollinger Bands
++            bb_col = 'BBL_20_2.0_2.0' if 'BBL_20_2.0_2.0' in df.columns else 'BBL_20_2.0'
++            cols_to_check = ['EMA_200', 'MACD_12_26_9', 'RSI_14', bb_col, 'ADX_14', 'SUPERTd_7_3.0', 'CMF_20']
++            
++            actual_cols = [c for c in cols_to_check if c in df.columns]
++            if actual_cols:
++                df.dropna(subset=actual_cols, inplace=True)
++            
++            # Reset index back to integer and keep timestamp as a column
++            df.reset_index(inplace=True)
+             return df
+         except Exception as e:
+             logger.error(f"Error adding technical indicators: {e}")
++            # Ensure index is reset on error if it was modified
++            if df.index.name == 'timestamp':
++                df.reset_index(inplace=True)
+             return df
+ 
+     @staticmethod
+@@ -44,18 +76,59 @@ class QuantitativeStrategy:
+         rsi = latest['RSI_14']
+         macd = latest['MACD_12_26_9']
+         macd_signal = latest['MACDs_12_26_9']
+-        bb_lower = latest['BBL_20_2.0']
+-        bb_upper = latest['BBU_20_2.0']
++        
++        # Defensive BBands extraction due to pandas_ta version variances
++        bb_lower = latest.get('BBL_20_2.0_2.0', latest.get('BBL_20_2.0'))
++        bb_upper = latest.get('BBU_20_2.0_2.0', latest.get('BBU_20_2.0'))
++        
++        # New indicators
++        ema_50 = latest.get('EMA_50')
++        ema_200 = latest.get('EMA_200')
++        adx = latest.get('ADX_14')
++        stochrsi_k = latest.get('STOCHRSIk_14_14_3_3')
++        stochrsi_d = latest.get('STOCHRSId_14_14_3_3')
++        supertrend_dir = latest.get('SUPERTd_7_3.0')
++        vwap = latest.get('VWAP_D')
++        cmf = latest.get('CMF_20')
+ 
+         signal = 'HOLD'
+ 
+-        # BUY Logic (Mean Reversion oversold + Momentum bullish crossover)
+-        if rsi < 35 and close_price <= bb_lower and macd > macd_signal:
+-            signal = 'BUY'
+-
+-        # SELL Logic (Mean Reversion overbought + Momentum bearish crossover)
+-        elif rsi > 65 and close_price >= bb_upper and macd < macd_signal:
+-            signal = 'SELL'
++        # Default to previous logic if new indicators failed to calculate
++        if ema_200 is None or supertrend_dir is None or vwap is None or cmf is None:
++            # Fallback Logic
++            if rsi < 35 and close_price <= bb_lower and macd > macd_signal:
++                signal = 'BUY'
++            elif rsi > 65 and close_price >= bb_upper and macd < macd_signal:
++                signal = 'SELL'
++            return signal
++
++        # Institutional BUY Logic:
++        # - Price above VWAP (Institutional support)
++        # - CMF > 0 (Smart Money Accumulation)
++        # - Price above EMA 200 (Long term uptrend)
++        # - Supertrend is Bullish (1)
++        # - ADX > 20 (Strong trend)
++        # - Stochastic RSI oversold and crossing up or RSI oversold + MACD Bullish
++        buy_inst_ok = close_price > vwap and cmf > 0
++        buy_trend_ok = close_price > ema_200 and supertrend_dir == 1 and adx > 20
++        buy_momentum_ok = (stochrsi_k < 20 and stochrsi_k > stochrsi_d) or (rsi < 40 and macd > macd_signal)
++
++        if buy_inst_ok and buy_trend_ok and buy_momentum_ok and close_price <= bb_lower:
++             signal = 'BUY'
++
++        # Institutional SELL Logic:
++        # - Price below VWAP (Institutional resistance)
++        # - CMF < 0 (Smart Money Distribution)
++        # - Price below EMA 200 (Long term downtrend)
++        # - Supertrend is Bearish (-1)
++        # - ADX > 20 (Strong trend)
++        # - Stochastic RSI overbought and crossing down or RSI overbought + MACD Bearish
++        sell_inst_ok = close_price < vwap and cmf < 0
++        sell_trend_ok = close_price < ema_200 and supertrend_dir == -1 and adx > 20
++        sell_momentum_ok = (stochrsi_k > 80 and stochrsi_k < stochrsi_d) or (rsi > 60 and macd < macd_signal)
++
++        if sell_inst_ok and sell_trend_ok and sell_momentum_ok and close_price >= bb_upper:
++             signal = 'SELL'
+ 
+         return signal
+ 
+@@ -67,98 +140,3 @@ class QuantitativeStrategy:
+         latest = df.iloc[-1]
+         atr_col = f"ATRr_{Config.ATR_PERIOD}"
+         return latest.get(atr_col, None)
+-7. exchange_api.py
+-(Le connecteur à Binance)
+-
+-import ccxt
+-import pandas as pd
+-from loguru import logger
+-from config import Config
+-
+-class ExchangeAPI:
+-    def __init__(self):
+-        exchange_class = getattr(ccxt, Config.EXCHANGE_ID)
+-        self.exchange = exchange_class({
+-            'apiKey': Config.API_KEY,
+-            'secret': Config.API_SECRET,
+-            'enableRateLimit': True,
+-        })
+-
+-        # Enable Testnet
+-        if Config.TESTNET:
+-            self.exchange.set_sandbox_mode(True)
+-            logger.info(f"Connected to {Config.EXCHANGE_ID} in TESTNET mode.")
+-        else:
+-            logger.warning(f"Connected to {Config.EXCHANGE_ID} in LIVE mode. Real funds at risk!")
+-
+-        self.exchange.load_markets()
+-
+-    def get_ohlcv(self, symbol, timeframe, limit=100):
+-        """Fetch OHLCV data and return as pandas DataFrame."""
+-        try:
+-            ohlcv = self.exchange.fetch_ohlcv(symbol, timeframe, limit=limit)
+-            df = pd.DataFrame(ohlcv, columns=['timestamp', 'open', 'high', 'low', 'close', 'volume'])
+-            df['timestamp'] = pd.to_datetime(df['timestamp'], unit='ms')
+-            return df
+-        except Exception as e:
+-            logger.error(f"Error fetching OHLCV data: {e}")
+-            return None
+-
+-    def get_balance(self, asset="USDT"):
+-        """Get the free balance for a specific asset."""
+-        try:
+-            balance = self.exchange.fetch_balance()
+-            return balance.get(asset, {}).get('free', 0.0)
+-        except Exception as e:
+-            logger.error(f"Error fetching balance: {e}")
+-            return 0.0
+-
+-    def get_total_equity(self, symbol="BTC/USDT"):
+-        """Calculate total equity in quote currency (e.g. USDT) based on free quote asset + (free base asset * current price)."""
+-        try:
+-            base_asset = symbol.split('/')[0]
+-            quote_asset = symbol.split('/')[1]
+-
+-            quote_balance = self.get_balance(quote_asset)
+-            base_balance = self.get_balance(base_asset)
+-
+-            if base_balance > 0:
+-                current_price = self.get_current_price(symbol)
+-                return quote_balance + (base_balance * current_price)
+-            else:
+-                return quote_balance
+-
+-        except Exception as e:
+-            logger.error(f"Error calculating total equity: {e}")
+-            return self.get_balance(symbol.split('/')[1])
+-
+-    def get_current_price(self, symbol):
+-        """Get the current ticker price."""
+-        try:
+-            ticker = self.exchange.fetch_ticker(symbol)
+-            return ticker['last']
+-        except Exception as e:
+-            logger.error(f"Error fetching ticker price for {symbol}: {e}")
+-            return None
+-
+-    def create_market_order(self, symbol, side, amount):
+-        """Execute a market order."""
+-        try:
+-            logger.info(f"Executing MARKET {side} order for {amount} of {symbol}")
+-            order = self.exchange.create_market_order(symbol, side, amount)
+-            return order
+-        except Exception as e:
+-            logger.error(f"Failed to execute market order: {e}")
+-            return None
+-
+-    def create_stop_loss_order(self, symbol, side, amount, stop_price):
+-        """Execute a stop loss order. Note: CCXT params format depends on the exchange."""
+-        try:
+-            logger.info(f"Placing STOP_LOSS {side} order for {amount} of {symbol} at {stop_price}")
+-            params = {'stopPrice': stop_price}
+-            # For simplicity, using create_order directly with type='stop_market' or similar based on exchange support
+-            order = self.exchange.create_order(symbol, 'stop_market', side, amount, params=params)
+-            return order
+-        except Exception as e:
+-            logger.error(f"Failed to execute stop loss order: {e}")
+-            return None
