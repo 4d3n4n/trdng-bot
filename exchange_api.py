@@ -110,3 +110,22 @@ class ExchangeAPI:
         except Exception as e:
             logger.error(f"Failed to execute stop loss order: {e}")
             return None
+
+    def get_min_order_amount(self, symbol):
+        """Get the minimum order amount for a symbol from exchange market filters."""
+        try:
+            market = self.exchange.market(symbol)
+            return market.get('limits', {}).get('amount', {}).get('min', 0) or 0
+        except Exception as e:
+            logger.error(f"Error getting min order amount for {symbol}: {e}")
+            return 0
+
+    def get_amount_precision(self, symbol):
+        """Get the amount precision (number of decimal places) for a symbol."""
+        try:
+            market = self.exchange.market(symbol)
+            return market.get('precision', {}).get('amount', 5) or 5
+        except Exception as e:
+            logger.error(f"Error getting amount precision for {symbol}: {e}")
+            return 5
+

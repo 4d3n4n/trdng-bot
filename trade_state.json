@@ -1,0 +1,38 @@
+{
+  "BTC/USDT": {
+    "active_position_size": 0.0,
+    "entry_price": null,
+    "sl_price": null,
+    "tp_price": null,
+    "highest_price_reached": 0.0,
+    "lowest_price_reached": 999999999.0,
+    "breakeven_active": false,
+    "last_sl_hit_ts": null,
+    "last_signal_timestamp": "2026-05-29 17:30:00",
+    "position_dir": null
+  },
+  "ETH/USDT": {
+    "active_position_size": 0.0,
+    "entry_price": null,
+    "sl_price": null,
+    "tp_price": null,
+    "highest_price_reached": 0.0,
+    "lowest_price_reached": 999999999.0,
+    "breakeven_active": false,
+    "last_sl_hit_ts": null,
+    "last_signal_timestamp": "2026-05-29 17:30:00",
+    "position_dir": null
+  },
+  "SOL/USDT": {
+    "active_position_size": 0.0,
+    "entry_price": null,
+    "sl_price": null,
+    "tp_price": null,
+    "highest_price_reached": 0.0,
+    "lowest_price_reached": 999999999.0,
+    "breakeven_active": false,
+    "last_sl_hit_ts": null,
+    "last_signal_timestamp": "2026-05-29 17:30:00",
+    "position_dir": null
+  }
+}

@@ -1,7 +1,7 @@
 ccxt
 python-dotenv
 pandas
-ta
+pandas-ta-classic
 openai
 loguru
 streamlit
