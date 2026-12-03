@@ -5,7 +5,7 @@
 <p align="center">
   <a href="README.md"><img alt="Français" src="https://img.shields.io/badge/Documentation-Fran%C3%A7ais-8d00d6?style=for-the-badge"></a>
   <a href="README.en.md"><img alt="English" src="https://img.shields.io/badge/Documentation-English-3f4652?style=for-the-badge"></a>
-  <a href="#licence"><img alt="Licence — À préciser" src="https://img.shields.io/badge/Licence-%C3%80%20pr%C3%A9ciser-80641e?style=for-the-badge"></a>
+  <a href="#licence"><img alt="Licence open source Apache 2.0" src="https://img.shields.io/badge/Open%20source-Apache%202.0-2f6d54?style=for-the-badge"></a>
 </p>
 
 <p align="center">
@@ -60,6 +60,4 @@ Projet personnel d’expérimentation. Les retours de simulation et le fonctionn
 
 ## Licence
 
-Licence à préciser.
-
-Projet de [4d3n4n](https://github.com/4d3n4n).
+Ce projet est distribué sous la licence open source [Apache 2.0](LICENSE). Joignez une copie de la licence lors de toute redistribution. Si vous redistribuez une version dérivée, signalez les fichiers modifiés et conservez les mentions applicables, dont le crédit à **Adenan Khachnane (4d3n4n)** indiqué dans [NOTICE](NOTICE).

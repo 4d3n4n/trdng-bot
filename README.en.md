@@ -5,7 +5,7 @@
 <p align="center">
   <a href="README.md"><img alt="Français" src="https://img.shields.io/badge/Documentation-Fran%C3%A7ais-3f4652?style=for-the-badge"></a>
   <a href="README.en.md"><img alt="English" src="https://img.shields.io/badge/Documentation-English-8d00d6?style=for-the-badge"></a>
-  <a href="#license"><img alt="License — Pending" src="https://img.shields.io/badge/License-Pending-80641e?style=for-the-badge"></a>
+  <a href="#license"><img alt="Apache 2.0 open-source license" src="https://img.shields.io/badge/Open%20source-Apache%202.0-2f6d54?style=for-the-badge"></a>
 </p>
 
 <p align="center">
@@ -60,6 +60,4 @@ This is a personal engineering prototype. Simulation results and testnet behavio
 
 ## License
 
-License selection pending.
-
-A project by [4d3n4n](https://github.com/4d3n4n).
+This project is distributed under the open-source [Apache 2.0 license](LICENSE). Include a copy of the license when redistributing it. When distributing a derivative work, mark modified files and retain the applicable notices, including the credit to **Adenan Khachnane (4d3n4n)** recorded in [NOTICE](NOTICE).
